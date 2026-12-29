@@ -121,7 +121,7 @@ async function loadAll(){
  const ms = await fetchAll(() => sb.from('marks').select('kid_id,day,activity_id,status').in('kid_id', ids).gte('day', start).order('day'));
  dias = {}; for (const m of ms) setMark(m);
  const {data:rs} = await sb.from('reminders').select('*').in('kid_id', ids);
- reminders = {}; for (const r of rs || []) { const s = slugById[r.kid_id]; (reminders[s] ||= {})[r.block] = {id:r.id, at:String(r.at_time).slice(0,5), enabled:r.enabled, dt:r.day_times||{}}; }
+ reminders = {}; for (const r of rs || []) { const s = slugById[r.kid_id]; (reminders[s] ||= {})[r.block] = {id:r.id, at:String(r.at_time).slice(0,5), enabled:r.enabled, dt:r.day_times||{}, lead:r.lead_min||0}; }
 }
 const actFromRow = a => ({id:a.id, b:a.block, nome:a.name, esp:a.expected, dias:Array.isArray(a.days)?a.days:undefined, desde:a.created_on||undefined, removida:a.removed_on||undefined, pos:a.position});
 function setMark(m){ const s = slugById[m.kid_id]; if (!s) return; const k = s+'_'+m.day; (dias[k] ||= {})[m.activity_id] = m.status; }
@@ -264,7 +264,7 @@ function alert0(t){ flashMsg = t; alertMsg(); flashMsg=''; }
 function currentBlock(kid,date){
  if (date !== today()) return null;
  const now = new Date(), mins = now.getHours()*60+now.getMinutes(), ts = tasksFor(kid,date);
-  const start = b => { const at = remAt(kid,b[0],date); if (at) { const [h,m] = at.split(':').map(Number); return h*60+m; } return b[3]; };
+  const start = b => { const at = remAt(kid,b[0],date); if (at) { const [h,m] = at.split(':').map(Number); return h*60+m-((reminders[kid]||{})[b[0]]?.lead||0); } return b[3]; };
  const bs = BL.filter(b => b[0] !== 'b8' && ts.some(t => t.b === b[0]) && start(b) <= mins);
  return bs.length ? bs[bs.length-1] : null;
 }
@@ -489,9 +489,9 @@ function editor(kid){
 
 // --- ajustes ---
 function ajustes(){
- const rowsDays = k => CFGKEYS.map(key => { const nome = blName(k,key), ds = daysOf(k,key), r = reminders[k]?.[key] || {}, dt = r.dt || {}, open = Object.keys(dt).length > 0;
+ const rowsDays = k => CFGKEYS.map(key => { const nome = blName(k,key), ds = daysOf(k,key), r = reminders[k]?.[key] || {}, dt = r.dt || {}, open = Object.keys(dt).length > 0 || (r.lead||0) > 0;
   return `<tr><td class="name"><input class="nm" id="n-${esc(k)}-${key}" value="${esc(nome)}" maxlength="50" aria-label="Nome da parte da rotina"><button type="button" class="lnk" data-dt="${esc(k)}-${key}" aria-expanded="${open}">Horário por dia</button></td>${ORD.map(w => `<td><input type="checkbox" id="c-${esc(k)}-${key}-${w}" aria-label="${esc(nome)}, ${DN[w]}" ${ds.includes(w)?'checked':''}></td>`).join('')}<td><input type="time" id="t-${esc(k)}-${key}" value="${esc(r.at||'')}" aria-label="Horário padrão do aviso de ${esc(nome)}"></td><td><input type="checkbox" id="e-${esc(k)}-${key}" ${r.enabled!==false?'checked':''} aria-label="Aviso de ${esc(nome)} ligado"></td></tr>
-  <tr class="dtrow" id="dt-${esc(k)}-${key}" ${open?'':'hidden'}><td class="name"><small>Horário do aviso em cada dia. Vazio usa o padrão.</small></td>${ORD.map(w => `<td><input type="time" class="tday" id="d-${esc(k)}-${key}-${w}" value="${esc(dt[w]||'')}" aria-label="${esc(nome)}, horário de ${DN[w]}"></td>`).join('')}<td colspan="2"></td></tr>`; }).join('');
+  <tr class="dtrow" id="dt-${esc(k)}-${key}" ${open?'':'hidden'}><td class="name"><small>Horário de cada dia. Vazio usa o padrão.</small></td>${ORD.map(w => `<td><input type="time" class="tday" id="d-${esc(k)}-${key}-${w}" value="${esc(dt[w]||'')}" aria-label="${esc(nome)}, horário de ${DN[w]}"></td>`).join('')}<td colspan="2"><label class="lead">Avisar <input type="number" class="lmin" id="l-${esc(k)}-${key}" min="0" max="120" step="5" value="${esc(r.lead||0)}"> min antes</label></td></tr>`; }).join('');
  $('app').innerHTML = `<div class="band sun"><div class="wrap"><h1>Ajustes</h1><p>Dias de cada parte da rotina, horário dos avisos, mesada e o código para ligar aparelhos.</p></div></div>
  <div class="wrap"><div class="note">${esc(statusNote())}</div>
  <div class="panel"><h2>Código da família</h2><p>No aparelho da criança, abra o app, toque em “Sou criança” e digite:</p><div class="code">${esc(family?.join_code||'')}</div><button type="button" class="sec" id="newcode">Gerar outro código</button></div>
@@ -516,10 +516,10 @@ function ajustes(){
    }
    jobs.push(sb.from('kids').update({block_days:bd, block_names:bn}).eq('id', v.id));
    for (const key of CFGKEYS){
-    const at = $(`t-${k}-${key}`).value, en = $(`e-${k}-${key}`).checked, dt = {};
+    const at = $(`t-${k}-${key}`).value, en = $(`e-${k}-${key}`).checked, dt = {}, lead = Math.max(0, Math.min(120, Math.round(Number($(`l-${k}-${key}`).value) || 0)));
     for (const w of ORD){ const x = $(`d-${k}-${key}-${w}`).value; if (x) dt[w] = x; }
     const base = at || Object.values(dt)[0];
-    if (base) jobs.push(sb.from('reminders').upsert({kid_id:v.id, block:key, at_time:base, enabled:en, day_times:dt}, {onConflict:'kid_id,block'}));
+    if (base) jobs.push(sb.from('reminders').upsert({kid_id:v.id, block:key, at_time:base, enabled:en, day_times:dt, lead_min:lead}, {onConflict:'kid_id,block'}));
    }
   }
   const res = await Promise.all(jobs);
