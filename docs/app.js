@@ -22,7 +22,7 @@ const BL = [
 const BIDS = BL.map(b => b[0]);
 const DEF = {b1:UTEIS,b2:UTEIS,b3:UTEIS,b4:ALL,b5:ALL,b6:ALL,b7:ALL,b8:ALL};
 const CFGKEYS = ['b1','b2','b3','b4','b5','b6','b7'];
-const COLORS = ['#e0485a','#2563d6','#15924b','#8b5cf6'];
+const COLORS = ['#c2255c','#15803d','#7c3aed','#c2410c'];
 // lista inicial de atividades (da planilha da família)
 const SEED = [
  ['b1','Café da manhã','Fazer o café e comer em 20 min'],['b1','Vitaminas','Tomar todas as vitaminas'],['b1','Pratos e copos','Limpos na lava-louça'],
