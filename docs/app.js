@@ -67,6 +67,11 @@ const slugify = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCa
 
 const blName = (kid,b) => (KIDS[kid]?.bnames || {})[b] || BL.find(x => x[0] === b)[1];
 const getList = kid => lists[kid] || [];
+// horário do aviso de uma parte do dia numa data: o do dia da semana, se houver, ou o padrão
+const remAt = (kid,b,date) => { const r = (reminders[kid] || {})[b]; if (!r) return null; return (r.dt || {})[wd(date)] || r.at || null; };
+const hasDayTimes = (kid,b) => Object.keys(((reminders[kid] || {})[b] || {}).dt || {}).length > 0;
+const hhmm = t => t ? t.replace(':','h') : '';
+const hintOf = (kid,b,date) => hasDayTimes(kid,b[0]) ? (remAt(kid,b[0],date) ? 'às '+hhmm(remAt(kid,b[0],date)) : '') : b[2];
 const daysOf = (kid,key) => { const v = (KIDS[kid]?.bdays || {})[key]; return Array.isArray(v) ? v : DEF[key]; };
 const ativa = (t,date) => (!t.desde || t.desde <= date) && (!t.removida || date < t.removida);
 const tasksFor = (kid,date) => { const w = wd(date); return getList(kid).filter(t => ativa(t,date) && (Array.isArray(t.dias) ? t.dias : daysOf(kid,t.b)).includes(w)); };
@@ -116,7 +121,7 @@ async function loadAll(){
  const ms = await fetchAll(() => sb.from('marks').select('kid_id,day,activity_id,status').in('kid_id', ids).gte('day', start).order('day'));
  dias = {}; for (const m of ms) setMark(m);
  const {data:rs} = await sb.from('reminders').select('*').in('kid_id', ids);
- reminders = {}; for (const r of rs || []) { const s = slugById[r.kid_id]; (reminders[s] ||= {})[r.block] = {id:r.id, at:String(r.at_time).slice(0,5), enabled:r.enabled}; }
+ reminders = {}; for (const r of rs || []) { const s = slugById[r.kid_id]; (reminders[s] ||= {})[r.block] = {id:r.id, at:String(r.at_time).slice(0,5), enabled:r.enabled, dt:r.day_times||{}}; }
 }
 const actFromRow = a => ({id:a.id, b:a.block, nome:a.name, esp:a.expected, dias:Array.isArray(a.days)?a.days:undefined, desde:a.created_on||undefined, removida:a.removed_on||undefined, pos:a.position});
 function setMark(m){ const s = slugById[m.kid_id]; if (!s) return; const k = s+'_'+m.day; (dias[k] ||= {})[m.activity_id] = m.status; }
@@ -259,8 +264,7 @@ function alert0(t){ flashMsg = t; alertMsg(); flashMsg=''; }
 function currentBlock(kid,date){
  if (date !== today()) return null;
  const now = new Date(), mins = now.getHours()*60+now.getMinutes(), ts = tasksFor(kid,date);
- const rs = reminders[kid] || {};
- const start = b => { const r = rs[b[0]]; if (r?.at) { const [h,m] = r.at.split(':').map(Number); return h*60+m; } return b[3]; };
+  const start = b => { const at = remAt(kid,b[0],date); if (at) { const [h,m] = at.split(':').map(Number); return h*60+m; } return b[3]; };
  const bs = BL.filter(b => b[0] !== 'b8' && ts.some(t => t.b === b[0]) && start(b) <= mins);
  return bs.length ? bs[bs.length-1] : null;
 }
@@ -269,10 +273,10 @@ function kidView(kid){
  const cur = currentBlock(kid,date), can = !loading;
  const pend = b => ts.filter(t => t.b === b && !VALID[m[t.id]]).length;
  let nowHtml = '';
- if (cur){ const p = pend(cur[0]); nowHtml = `<div class="now"><span>Agora: ${esc(blName(kid,cur[0]))}${cur[2]?' ('+esc(cur[2])+')':''}. ${p?`Falta${p>1?'m':''} ${p} tarefa${p>1?'s':''}.`:'Tudo marcado!'}</span><button type="button" data-go="${cur[0]}">Ver agora</button></div>`; }
+ if (cur){ const p = pend(cur[0]); nowHtml = `<div class="now"><span>Agora: ${esc(blName(kid,cur[0]))}${hintOf(kid,cur,date)?' ('+esc(hintOf(kid,cur,date))+')':''}. ${p?`Falta${p>1?'m':''} ${p} tarefa${p>1?'s':''}.`:'Tudo marcado!'}</span><button type="button" data-go="${cur[0]}">Ver agora</button></div>`; }
  const blocks = BL.filter(b => ts.some(t => t.b === b[0])).map(b => {
   const bt = ts.filter(t => t.b === b[0]), done = bt.filter(t => VALID[m[t.id]]).length;
-  return `<section class="blk" id="sec-${b[0]}"><div class="bh"><h2>${esc(blName(kid,b[0]))}${cur&&cur[0]===b[0]?'<span class="tag">agora</span>':''}</h2><small>${b[2]?esc(b[2])+' · ':''}${done}/${bt.length}</small></div>
+  return `<section class="blk" id="sec-${b[0]}"><div class="bh"><h2>${esc(blName(kid,b[0]))}${cur&&cur[0]===b[0]?'<span class="tag">agora</span>':''}</h2><small>${hintOf(kid,b,date)?esc(hintOf(kid,b,date))+' · ':''}${done}/${bt.length}</small></div>
   ${bt.map(t => { const v = m[t.id]; return `<div class="row${v==='f'?' f':''}"><div class="tx"><b>${esc(t.nome)}</b><span>${esc(t.esp)}</span></div><div class="bt" role="group" aria-label="${esc(t.nome)}">
    <button type="button" data-t="${esc(t.id)}" data-v="f" aria-pressed="${v==='f'}" aria-label="Feito" ${can?'':'disabled'}>✓</button>
    <button type="button" data-t="${esc(t.id)}" data-v="n" aria-pressed="${v==='n'}" aria-label="Não feito" ${can?'':'disabled'}>✗</button>
@@ -485,16 +489,18 @@ function editor(kid){
 
 // --- ajustes ---
 function ajustes(){
- const rowsDays = k => CFGKEYS.map(key => { const nome = blName(k,key), ds = daysOf(k,key);
-  return `<tr><td class="name">${esc(nome)}</td>${ORD.map(w => `<td><input type="checkbox" id="c-${esc(k)}-${key}-${w}" aria-label="${esc(nome)}, ${DN[w]}" ${ds.includes(w)?'checked':''}></td>`).join('')}<td><input type="time" id="t-${esc(k)}-${key}" value="${esc(reminders[k]?.[key]?.at||'')}" aria-label="Horário do aviso de ${esc(nome)}"></td><td><input type="checkbox" id="e-${esc(k)}-${key}" ${reminders[k]?.[key]?.enabled!==false?'checked':''} aria-label="Aviso de ${esc(nome)} ligado"></td></tr>`; }).join('');
+ const rowsDays = k => CFGKEYS.map(key => { const nome = blName(k,key), ds = daysOf(k,key), r = reminders[k]?.[key] || {}, dt = r.dt || {}, open = Object.keys(dt).length > 0;
+  return `<tr><td class="name"><input class="nm" id="n-${esc(k)}-${key}" value="${esc(nome)}" maxlength="50" aria-label="Nome da parte da rotina"><button type="button" class="lnk" data-dt="${esc(k)}-${key}" aria-expanded="${open}">Horário por dia</button></td>${ORD.map(w => `<td><input type="checkbox" id="c-${esc(k)}-${key}-${w}" aria-label="${esc(nome)}, ${DN[w]}" ${ds.includes(w)?'checked':''}></td>`).join('')}<td><input type="time" id="t-${esc(k)}-${key}" value="${esc(r.at||'')}" aria-label="Horário padrão do aviso de ${esc(nome)}"></td><td><input type="checkbox" id="e-${esc(k)}-${key}" ${r.enabled!==false?'checked':''} aria-label="Aviso de ${esc(nome)} ligado"></td></tr>
+  <tr class="dtrow" id="dt-${esc(k)}-${key}" ${open?'':'hidden'}><td class="name"><small>Horário do aviso em cada dia. Vazio usa o padrão.</small></td>${ORD.map(w => `<td><input type="time" class="tday" id="d-${esc(k)}-${key}-${w}" value="${esc(dt[w]||'')}" aria-label="${esc(nome)}, horário de ${DN[w]}"></td>`).join('')}<td colspan="2"></td></tr>`; }).join('');
  $('app').innerHTML = `<div class="band sun"><div class="wrap"><h1>Ajustes</h1><p>Dias de cada parte da rotina, horário dos avisos, mesada e o código para ligar aparelhos.</p></div></div>
  <div class="wrap"><div class="note">${esc(statusNote())}</div>
  <div class="panel"><h2>Código da família</h2><p>No aparelho da criança, abra o app, toque em “Sou criança” e digite:</p><div class="code">${esc(family?.join_code||'')}</div><button type="button" class="sec" id="newcode">Gerar outro código</button></div>
  <div class="panel"><h2>Mesada por mês</h2><label class="ck" style="display:flex;gap:10px;align-items:center;font-weight:700">Valor <input id="allow" type="number" min="0" step="0.01" value="${esc(family?.allowance??50)}" style="font:inherit;font-size:16px;width:8em;min-height:44px;border:2px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg);color:var(--ink)"></label></div>
  ${kidList().map(([k,v]) => `<div class="panel" style="--c:${esc(v.cor)}"><h2>${esc(v.nome)}</h2><div class="scroll"><table><thead><tr><th>Parte da rotina</th>${ORD.map(w => `<th>${DN[w]}</th>`).join('')}<th>Aviso</th><th>Ligado</th></tr></thead><tbody>${rowsDays(k)}</tbody></table></div></div>`).join('')}
- <p class="legend">O aviso só chega se ainda houver tarefa sem marcar naquela parte do dia. Para uma atividade ter dias só dela, edite a atividade.</p>
+ <p class="legend">O aviso só chega se ainda houver tarefa sem marcar naquela parte do dia. Toque em “Horário por dia” quando o horário muda de um dia para outro, como futebol, ballet ou tutora. Para uma atividade ter dias só dela, edite a atividade.</p>
  <button type="button" class="save" id="save">Salvar ajustes</button> <span id="saved" role="status"></span>
  <p><button type="button" class="sec" id="logout">Sair deste aparelho</button></p></div>`;
+ for (const b of $('app').querySelectorAll('[data-dt]')) b.onclick = () => { const row = $('dt-'+b.dataset.dt); row.hidden = !row.hidden; b.setAttribute('aria-expanded', String(!row.hidden)); };
  $('newcode').onclick = async () => { const {data,error} = await sb.rpc('new_join_code'); if (!error) { family.join_code = data; render(); } };
  $('logout').onclick = () => sb.auth.signOut();
  $('save').onclick = async () => {
@@ -502,11 +508,18 @@ function ajustes(){
   const jobs = [];
   const a = Number($('allow').value); if (Number.isFinite(a) && a >= 0) jobs.push(sb.from('families').update({allowance:a}).eq('id', family.id));
   for (const [k,v] of kidList()){
-   const bd = {}; for (const key of CFGKEYS) bd[key] = ORD.filter(w => $(`c-${k}-${key}-${w}`).checked);
-   jobs.push(sb.from('kids').update({block_days:bd}).eq('id', v.id));
+   const bd = {}, bn = {...(v.bnames || {})};
    for (const key of CFGKEYS){
-    const at = $(`t-${k}-${key}`).value, en = $(`e-${k}-${key}`).checked;
-    if (at) jobs.push(sb.from('reminders').upsert({kid_id:v.id, block:key, at_time:at, enabled:en}, {onConflict:'kid_id,block'}));
+    bd[key] = ORD.filter(w => $(`c-${k}-${key}-${w}`).checked);
+    const nm = $(`n-${k}-${key}`).value.trim(), def = BL.find(x => x[0] === key)[1];
+    if (nm && nm !== def) bn[key] = nm; else delete bn[key];
+   }
+   jobs.push(sb.from('kids').update({block_days:bd, block_names:bn}).eq('id', v.id));
+   for (const key of CFGKEYS){
+    const at = $(`t-${k}-${key}`).value, en = $(`e-${k}-${key}`).checked, dt = {};
+    for (const w of ORD){ const x = $(`d-${k}-${key}-${w}`).value; if (x) dt[w] = x; }
+    const base = at || Object.values(dt)[0];
+    if (base) jobs.push(sb.from('reminders').upsert({kid_id:v.id, block:key, at_time:base, enabled:en, day_times:dt}, {onConflict:'kid_id,block'}));
    }
   }
   const res = await Promise.all(jobs);

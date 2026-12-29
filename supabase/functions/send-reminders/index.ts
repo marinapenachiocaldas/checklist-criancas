@@ -42,9 +42,10 @@ Deno.serve(async (req) => {
     const now = localParts(fam.tz);
     const { data: kids } = await sb.from("kids").select("id,name,block_days,block_names").eq("family_id", fam.id);
     for (const kid of kids ?? []) {
-      const { data: rems } = await sb.from("reminders").select("id,block,at_time,enabled").eq("kid_id", kid.id).eq("enabled", true);
+      const { data: rems } = await sb.from("reminders").select("id,block,at_time,enabled,day_times").eq("kid_id", kid.id).eq("enabled", true);
       for (const r of rems ?? []) {
-        const [h, m] = String(r.at_time).split(":").map(Number);
+        const dayAt = (r.day_times ?? {})[String(now.wd)];
+        const [h, m] = String(dayAt || r.at_time).split(":").map(Number);
         const at = h * 60 + m;
         if (!(at <= now.mins && now.mins - at < WINDOW_MIN)) continue;
         const days: number[] = Array.isArray(kid.block_days?.[r.block]) ? kid.block_days[r.block] : DEF_DAYS[r.block];
