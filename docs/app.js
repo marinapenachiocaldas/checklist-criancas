@@ -312,7 +312,7 @@ async function setupPushBox(kid){
  const box = $('pushbox'), tx = $('pushtx'), btn = $('pushbtn'); if (!box) return;
  if (!('serviceWorker' in navigator)) return;
  if (isIOS && !standalone){ box.hidden = false; btn.hidden = true; tx.textContent = 'Para receber avisos: toque em Compartilhar e depois em “Adicionar à Tela de Início”. Abra o Checklist pelo ícone novo.'; return; }
- if (!('PushManager' in window) || !('Notification' in window)) return;
+ if (!('PushManager' in window) || !('Notification' in window)) { box.hidden = false; btn.hidden = true; tx.textContent = isIOS ? 'Para receber avisos, atualize o aparelho para o iOS 16.4 ou mais novo.' : 'Este navegador não recebe avisos. Abra o Checklist no Chrome ou no Safari atualizado.'; return; }
  const reg = await navigator.serviceWorker.ready;
  const sub = await reg.pushManager.getSubscription();
  if (sub && Notification.permission === 'granted') { await saveSub(sub, kid); return; }
